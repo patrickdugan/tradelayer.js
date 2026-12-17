@@ -238,6 +238,53 @@ class TxIndex {
         }
     }*/
 
+    static parseOpReturnPushData(scriptHex) {
+        if (typeof scriptHex !== 'string' || scriptHex.length < 4 || scriptHex.length % 2 !== 0) {
+            return null;
+        }
+        const raw = Buffer.from(scriptHex, 'hex');
+        if (raw.length < 2 || raw[0] !== 0x6a) {
+            return null;
+        }
+        const op = raw[1];
+        let offset = 2;
+        let pushLen = 0;
+        if (op >= 0x01 && op <= 0x4b) {
+            pushLen = op;
+        } else if (op === 0x4c) {
+            if (raw.length < 3) return null;
+            pushLen = raw[2];
+            offset = 3;
+        } else if (op === 0x4d) {
+            if (raw.length < 4) return null;
+            pushLen = raw.readUInt16LE(2);
+            offset = 4;
+        } else {
+            return null;
+        }
+        if (offset + pushLen > raw.length) {
+            return null;
+        }
+        return raw.subarray(offset, offset + pushLen);
+    }
+
+    static isSupportedBinaryFrame(payloadBuff) {
+        if (!Buffer.isBuffer(payloadBuff) || payloadBuff.length < 2) {
+            return false;
+        }
+        // Binary frame v1 (0x01): type 36 (0x24, 48 B after "tl") or type 37 (0x25, 74 B after "tl")
+        if (payloadBuff[0] !== 0x01) {
+            return false;
+        }
+        if (payloadBuff[1] === 0x24 && payloadBuff.length === 48) {
+            return true;
+        }
+        if (payloadBuff[1] === 0x25 && payloadBuff.length === 74) {
+            return true;
+        }
+        return false;
+    }
+
     static async DecodeRawTransaction(rawTx) {
         try {
             const decodedTx = await this.client.decoderawtransaction(rawTx);
@@ -245,46 +292,71 @@ class TxIndex {
             const opReturnOutput = decodedTx.vout.find(output => output.scriptPubKey.type === 'nulldata');
 
             if (opReturnOutput) {
-                //console.log(opReturnOutput)
                 const opReturnData = opReturnOutput.scriptPubKey.hex;
-                //console.log('OP_RETURN Data:', opReturnData)
-                // Extract and log the "tl" marker
+                const pushData = this.parseOpReturnPushData(opReturnData);
 
-                 // Check if the hex contains the marker "746c" (which corresponds to "tl")
-                let markerHex = "746c"; // Hex for "tl"
-                let payloadStart =8
-                let markerPosition = opReturnData.indexOf(markerHex); 
-                if (markerPosition === -1||markerPosition>6) {
-                    //console.error('Marker "tl" not found in OP_RETURN data');
+                // Fast path: standard Bitcoin OP_RETURN single-push with "tl" prefix
+                if (pushData && pushData.length >= 2 && pushData[0] === 0x74 && pushData[1] === 0x6c) {
+                    const payloadBuff = pushData.subarray(2);
+                    if (this.isSupportedBinaryFrame(payloadBuff)) {
+                        if (pushData.length > 80) {
+                            return null;
+                        }
+                        const payloadHex = payloadBuff.toString('hex');
+                        return {
+                            marker: 'tl',
+                            payload: `bin:${payloadHex}`,
+                            binary: true,
+                            txType: payloadBuff[1],
+                            payloadHex,
+                            byteLength: pushData.length,
+                            decodedTx
+                        };
+                    }
+                    if (this.isPrintableASCII(payloadBuff)) {
+                        const payload = payloadBuff.toString();
+                        return { marker: 'tl', payload, decodedTx };
+                    }
                     return null;
-                }else if(markerHex==opReturnData.substring(4, 8)){
-                    payloadStart= 8
-                }else if(markerHex==opReturnData.substring(5, 9)){
-                    payloadStart= 9
-                }else if(markerHex==opReturnData.substring(6,10)){
-                    payloadStart=10
-                } else {
-                    // Fallback to marker-relative offset for non-standard but valid prefixes.
-                    payloadStart = markerPosition + markerHex.length;
-                } // '746c' for 'tl'
-                let marker = Buffer.from(markerHex, 'hex').toString();  // Extract and log the actual payload
-                const payloadHex = opReturnData.substring(payloadStart);
-                const payloadBuff = Buffer.from(payloadHex, 'hex')
-                console.log(marker + ' ' +payloadBuff)
-                if (!this.isPrintableASCII(payloadBuff)) {
-                    console.log('boop')
-                      return null;
                 }
-                const payload = payloadBuff.toString(); 
-                console.log('market data ' +markerHex+' '+marker+' '+payload)
-                if(marker=='tl'){console.log('Pre-decoded and Decoded Payload:', opReturnData + ' ' + payload+ ' decoding the whole thing '+Buffer.from(opReturnData, 'hex').toString())};
-                return { marker, payload , decodedTx};
+
+                // Legacy fallback offset scan for non-standard OP_RETURN encodings
+                let markerHex = "746c"; // Hex for "tl"
+                let payloadStart = 8;
+                let markerPosition = opReturnData.indexOf(markerHex);
+                if (markerPosition === -1 || markerPosition > 6) {
+                    return null;
+                } else if (markerHex == opReturnData.substring(4, 8)) {
+                    payloadStart = 8;
+                } else if (markerHex == opReturnData.substring(5, 9)) {
+                    payloadStart = 9;
+                } else if (markerHex == opReturnData.substring(6, 10)) {
+                    payloadStart = 10;
+                } else {
+                    payloadStart = markerPosition + markerHex.length;
+                }
+                let marker = Buffer.from(markerHex, 'hex').toString();
+                const payloadHex = opReturnData.substring(payloadStart);
+                const payloadBuff = Buffer.from(payloadHex, 'hex');
+                if (this.isSupportedBinaryFrame(payloadBuff) && (2 + payloadBuff.length) <= 80) {
+                    return {
+                        marker,
+                        payload: `bin:${payloadHex}`,
+                        binary: true,
+                        txType: payloadBuff[1],
+                        payloadHex,
+                        byteLength: 2 + payloadBuff.length,
+                        decodedTx
+                    };
+                }
+                if (!this.isPrintableASCII(payloadBuff)) {
+                    return null;
+                }
+                const payload = payloadBuff.toString();
+                return { marker, payload, decodedTx };
             } else {
-                //console.log('No OP_RETURN output found.');
                 return null;
             }
-            // Process decoded transaction logic here...
-            return decodedTx;
         } catch (error) {
             //console.error('Error decoding raw transaction:', error);
         }

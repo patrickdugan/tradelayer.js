@@ -223,6 +223,8 @@ class Activation {
             33: { name: "Colored Coin", active: false },
             34: { name: "Cross Layer Bridge", active: false },
             35: { name: "Smart Contract Bind", active: false },
+            36: { name: "Inference Escrow Create", active: true },
+            37: { name: "Inference Escrow Settle", active: true },
         }
 
     }

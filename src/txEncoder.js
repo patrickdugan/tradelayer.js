@@ -676,7 +676,19 @@ const Encode = {
         //these are all going to be corroborated by an additional ordinal reveal, 
         //containing the code of the contract, the OP_Return should be included
         return payload.join(',');
-    } 
+    },
+
+    // Type 36 (0x24): INF_ESCROW_CREATE (50-byte binary OP_RETURN push <= 80 B)
+    encodeInfEscrowCreate: (params) => {
+        const InferenceEscrow = require('./inferenceEscrow.js');
+        return InferenceEscrow.encodeInfEscrowCreate(params);
+    },
+
+    // Type 37 (0x25): INF_SETTLE (76-byte binary OP_RETURN push <= 80 B)
+    encodeInfSettle: (params) => {
+        const InferenceEscrow = require('./inferenceEscrow.js');
+        return InferenceEscrow.encodeInfSettle(params);
+    }
 
 }
 

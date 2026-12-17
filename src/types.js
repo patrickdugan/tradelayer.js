@@ -9,6 +9,32 @@ const TxIndex = require('./txIndex.js')
 const BigNumber = require('bignumber.js')
 
 const Types = {
+  parsePayloadTypeAndBody: (payload) => {
+    if (Buffer.isBuffer(payload)) {
+      const bodyBuf = (payload.length >= 2 && payload[0] === 0x74 && payload[1] === 0x6c)
+        ? payload.subarray(2)
+        : payload;
+      if (bodyBuf.length >= 2 && bodyBuf[0] === 0x01) {
+        return { type: bodyBuf[1], body: `bin:${bodyBuf.toString('hex')}`, binary: true };
+      }
+      const asStr = bodyBuf.toString('utf8');
+      return { type: parseInt(asStr.slice(0, 1), 36), body: asStr.slice(1), binary: false };
+    }
+    if (typeof payload === 'string' && payload.startsWith('bin:')) {
+      const hex = payload.slice(4);
+      if (hex.length >= 4 && /^[0-9a-fA-F]+$/.test(hex) && hex.length % 2 === 0) {
+        const version = parseInt(hex.slice(0, 2), 16);
+        const type = parseInt(hex.slice(2, 4), 16);
+        if (version === 0x01) {
+          return { type, body: payload, binary: true };
+        }
+      }
+      return { type: NaN, body: payload, binary: true };
+    }
+    const str = String(payload || '');
+    return { type: parseInt(str.slice(0, 1), 36), body: str.slice(1), binary: false };
+  },
+
   resolveReferenceAddress: (reference) => {
     if (!reference) return '';
     if (typeof reference === 'string') return reference;
@@ -137,6 +163,10 @@ const Types = {
             case 35:
                 payload += Encode.encodeBindSmartContract(params);
                 break;
+            case 36:
+                return Encode.encodeInfEscrowCreate(params);
+            case 37:
+                return Encode.encodeInfSettle(params);
            
       default:
         throw new Error('Unknown transaction type');
@@ -484,6 +514,24 @@ const Types = {
                 params.senderAddress= sender
                 params.txid=txId
                 //params = await Validity.validateSmartContractBind(sender, params, block)
+                break;
+            case 36:
+                params = Decode.decodeInfEscrowCreate(
+                    typeof encodedPayload === 'string' ? encodedPayload.substr(index) : encodedPayload
+                );
+                params.block = block;
+                params.senderAddress = sender;
+                params.txid = txId;
+                params = await Validity.validateInfEscrowCreate(sender, params, txId);
+                break;
+            case 37:
+                params = Decode.decodeInfSettle(
+                    typeof encodedPayload === 'string' ? encodedPayload.substr(index) : encodedPayload
+                );
+                params.block = block;
+                params.senderAddress = sender;
+                params.txid = txId;
+                params = await Validity.validateInfSettle(sender, params, txId);
                 break;
           default:
             return new Error('Unknown transaction type');

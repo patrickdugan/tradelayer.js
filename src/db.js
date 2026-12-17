@@ -1,6 +1,9 @@
+const util = require('util');
+if (typeof util.isDate !== 'function') util.isDate = (d) => d instanceof Date;
+if (typeof util.isRegExp !== 'function') util.isRegExp = (r) => r instanceof RegExp;
+if (typeof util.isArray !== 'function') util.isArray = Array.isArray;
 const Datastore = require('nedb');
 const path = require('path');
-const util = require('util');
 const ClientWrapper = require('./client')
 
 

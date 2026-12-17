@@ -297,6 +297,12 @@ const Logic = {
             case 35:
                 Logic.smartContractBind(params);
                 break;
+            case 36:
+                await Logic.createInferenceEscrow(params);
+                break;
+            case 37:
+                await Logic.settleInferenceEscrow(params);
+                break;
             default:
                 console.log(`Unhandled transaction type: ${txNumber}`);
         }
@@ -2600,7 +2606,190 @@ const Logic = {
 
     bindSmartContract(){},
 
-    mintColoredCoin(/* parameters */) { /* ... */ }
+    mintColoredCoin(/* parameters */) { /* ... */ },
+
+    // Type 36 (0x24): INF_ESCROW_CREATE — atomic debit + deterministic escrow creation + main_hash update
+    async createInferenceEscrow(params) {
+        if (!params || params.valid !== true) {
+            return null;
+        }
+        const InferenceEscrow = require('./inferenceEscrow.js');
+        const Consensus = require('./consensus.js');
+
+        const sender = params.senderAddress;
+        const propertyId = Number(params.property_id);
+        const amountSats = BigInt(params.amount_sats);
+        const amount = InferenceEscrow.fromExactSats(amountSats);
+        const slotId = Number(params.slot_id);
+        const policyMode = Number(params.policy_mode);
+        const policyHash = params.escrow_policy_hash;
+        const block = Number(params.block || 0);
+        const txid = String(params.txid || '');
+
+        if (slotId !== InferenceEscrow.SLOT_ID_FLASHPROVE) {
+            throw new Error(`Unsupported slot_id=${slotId}`);
+        }
+        const escrowId = params.escrow_id || InferenceEscrow.computeEscrowId({
+            txid,
+            sender,
+            property_id: propertyId,
+            amount_sats: amountSats,
+            slot_id: slotId,
+            policy_mode: policyMode,
+            escrow_policy_hash: policyHash
+        });
+
+        const existing = await InferenceEscrow.getEscrow(escrowId);
+        if (existing) {
+            throw new Error(`Escrow ${escrowId} already exists`);
+        }
+
+        // 1. Deduct amount from sender in TallyMap (throws if balance insufficient -> zero state mutation)
+        await TallyMap.updateBalance(
+            sender,
+            propertyId,
+            -amount,
+            0,
+            0,
+            0,
+            'infEscrowCreate',
+            block,
+            txid
+        );
+
+        // 2. Persist deterministic escrow in consensus DB
+        let savedEscrow;
+        try {
+            savedEscrow = await InferenceEscrow.saveEscrow({
+                escrow_id: escrowId,
+                creator: sender,
+                property_id: propertyId,
+                balance_sats: amountSats,
+                slot_id: slotId,
+                policy_mode: policyMode,
+                escrow_policy_hash: policyHash,
+                nonce: 0,
+                nonce_str: '0',
+                spent_req_hashes: {},
+                created_block: block,
+                created_txid: txid,
+                last_settled_block: null,
+                last_settled_txid: null
+            });
+        } catch (err) {
+            // Roll back sender debit on persistence failure
+            await TallyMap.updateBalance(sender, propertyId, amount, 0, 0, 0, 'infEscrowCreateRollback', block, txid);
+            throw err;
+        }
+
+        // 3. Recompute & persist consensus main_hash
+        const mainHash = await Consensus.updateMainHash(block);
+        return { escrow: savedEscrow, main_hash: mainHash };
+    },
+
+    // Type 37 (0x25): INF_SETTLE — atomic escrow debit, nullifier & nonce update, payee credits, main_hash update
+    async settleInferenceEscrow(params) {
+        if (!params || params.valid !== true || !params.settlement || params.settlement.valid !== true) {
+            return null;
+        }
+        const InferenceEscrow = require('./inferenceEscrow.js');
+        const Consensus = require('./consensus.js');
+
+        const settlement = params.settlement;
+        const block = Number(params.block || 0);
+        const txid = String(params.txid || '');
+
+        // Re-read current escrow from consensus DB to enforce strict atomicity & replay safety
+        const currentEscrow = await InferenceEscrow.getEscrow(settlement.escrow_id);
+        if (!currentEscrow) {
+            throw new Error(`Escrow ${settlement.escrow_id} disappeared before settlement commit`);
+        }
+        if (currentEscrow.slot_id !== InferenceEscrow.SLOT_ID_FLASHPROVE) {
+            throw new Error(`Invalid escrow slot_id=${currentEscrow.slot_id}`);
+        }
+        const expectedNonce = BigInt(currentEscrow.nonce_str ?? currentEscrow.nonce) + 1n;
+        const txNonce = BigInt(settlement.nonce_str ?? settlement.nonce);
+        if (txNonce !== expectedNonce) {
+            throw new Error(`Escrow nonce race: expected ${expectedNonce}, got ${txNonce}`);
+        }
+        if (currentEscrow.spent_req_hashes && Object.prototype.hasOwnProperty.call(currentEscrow.spent_req_hashes, settlement.req_nullifier)) {
+            throw new Error(`Replay detected at commit: ${settlement.req_nullifier}`);
+        }
+
+        const currentBalSats = BigInt(currentEscrow.balance_sats);
+        const totalPayoutSats = BigInt(settlement.total_payout_sats);
+        if (totalPayoutSats <= 0n || totalPayoutSats > currentBalSats) {
+            throw new Error(`Insufficient escrow balance at commit`);
+        }
+
+        const updatedSpent = {
+            ...(currentEscrow.spent_req_hashes || {}),
+            [settlement.req_nullifier]: {
+                block,
+                txid,
+                nonce: txNonce.toString(10)
+            }
+        };
+
+        const credited = [];
+        try {
+            // 1. Credit every payee in payouts with its exact amount of escrow.property_id
+            for (const p of settlement.payouts) {
+                await TallyMap.updateBalance(
+                    p.address,
+                    currentEscrow.property_id,
+                    p.amount,
+                    0,
+                    0,
+                    0,
+                    'infSettle',
+                    block,
+                    txid
+                );
+                credited.push(p);
+            }
+
+            // 2. Commit updated escrow balance, nonce, and spent_req_hashes in consensus DB
+            const updatedEscrow = await InferenceEscrow.saveEscrow({
+                ...currentEscrow,
+                balance_sats: currentBalSats - totalPayoutSats,
+                nonce: Number(txNonce),
+                nonce_str: txNonce.toString(10),
+                spent_req_hashes: updatedSpent,
+                last_settled_block: block,
+                last_settled_txid: txid
+            });
+
+            // 3. Recompute & persist consensus main_hash
+            const mainHash = await Consensus.updateMainHash(block);
+            return { escrow: updatedEscrow, payouts: settlement.payouts, main_hash: mainHash };
+        } catch (err) {
+            // Roll back any partial payee credits and restore original escrow state
+            for (const p of credited) {
+                try {
+                    await TallyMap.updateBalance(
+                        p.address,
+                        currentEscrow.property_id,
+                        -p.amount,
+                        0,
+                        0,
+                        0,
+                        'infSettleRollback',
+                        block,
+                        txid
+                    );
+                } catch (_) {
+                    // best-effort rollback
+                }
+            }
+            try {
+                await InferenceEscrow.saveEscrow(currentEscrow);
+            } catch (_) {
+                // best-effort rollback
+            }
+            throw err;
+        }
+    }
 };
 
 module.exports = Logic;

@@ -649,6 +649,18 @@ const Decode = {
             propertyId: parseInt(parts[0], 36),
             amount: parseInt(parts[1], 36)
         };
+    },
+
+    // Type 36 (0x24): INF_ESCROW_CREATE
+    decodeInfEscrowCreate: (payload) => {
+        const InferenceEscrow = require('./inferenceEscrow.js');
+        return InferenceEscrow.decodeInfEscrowCreate(payload);
+    },
+
+    // Type 37 (0x25): INF_SETTLE
+    decodeInfSettle: (payload) => {
+        const InferenceEscrow = require('./inferenceEscrow.js');
+        return InferenceEscrow.decodeInfSettle(payload);
     }
 
 }

@@ -24,11 +24,24 @@
     "test:bitvm-plan-a-live:uphold": "node tests/tx30BitvmPlanAMatrix.js --verdict uphold",
     "test:bitvm-plan-a-live:reject": "node tests/tx30BitvmPlanAMatrix.js --verdict reject",
     "test:bitvm-plan-a-live:both": "node tests/tx30BitvmPlanAMatrix.js --both",
-    "test:bitvm-watchtower-live": "node tests/bitvmWatchtowerLive.js"
+    "test:bitvm-watchtower-live": "node tests/bitvmWatchtowerLive.js",
+    "test:flashprove-slot01": "jest tests/flashproveSlot01.test.js --runInBand",
+    "test:flashprove-slot01-regtest": "node tests/flashproveSlot01Regtest.integration.js"
   },
   "jest": {
+    "roots": [
+      "<rootDir>/src",
+      "<rootDir>/tests"
+    ],
     "testPathIgnorePatterns": [
-      "oldTests1"
+      "oldTests1",
+      "<rootDir>/deps/"
+    ],
+    "modulePathIgnorePatterns": [
+      "<rootDir>/deps/"
+    ],
+    "watchPathIgnorePatterns": [
+      "<rootDir>/deps/"
     ]
   },
   "repository": {

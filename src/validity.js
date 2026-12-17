@@ -3658,6 +3658,146 @@ Example integration point (around line 2900 in your file):
         const arePaymentsValid = tallyMap.arePaymentsValid(params.payments);
 
         return isZkProofValid && arePaymentsValid;
+    },
+
+    // 36 (0x24): INF_ESCROW_CREATE — Slot 0x01 FlashProve inference escrow creation
+    validateInfEscrowCreate: async (sender, params, txid) => {
+        const InferenceEscrow = require('./inferenceEscrow.js');
+        params.reason = '';
+        params.valid = true;
+
+        if (params.malformed) {
+            params.valid = false;
+            params.reason = params.reason || 'Malformed INF_ESCROW_CREATE payload';
+            return params;
+        }
+        if (!sender || typeof sender !== 'string') {
+            params.valid = false;
+            params.reason += 'Missing sender address; ';
+            return params;
+        }
+        if (params.slot_id !== InferenceEscrow.SLOT_ID_FLASHPROVE) {
+            params.valid = false;
+            params.reason += `Invalid slot_id=${params.slot_id}, must be 1; `;
+            return params;
+        }
+        if (
+            params.policy_mode !== InferenceEscrow.POLICY_MODE_FIXED &&
+            params.policy_mode !== InferenceEscrow.POLICY_MODE_PROMPT_BOUND
+        ) {
+            params.valid = false;
+            params.reason += `Invalid policy_mode=${params.policy_mode}, expected 1 or 2; `;
+            return params;
+        }
+        if (!/^[0-9a-f]{64}$/.test(String(params.escrow_policy_hash || ''))) {
+            params.valid = false;
+            params.reason += 'Invalid escrow_policy_hash; ';
+            return params;
+        }
+        if (!Number.isInteger(params.property_id) || params.property_id <= 0) {
+            params.valid = false;
+            params.reason += 'Invalid property_id; ';
+            return params;
+        }
+
+        let amountSats;
+        try {
+            amountSats = params.amount_sats !== undefined
+                ? BigInt(params.amount_sats)
+                : InferenceEscrow.toExactSats(params.amount);
+            if (amountSats <= 0n || amountSats > InferenceEscrow.MAX_U64) {
+                throw new Error('amount out of range');
+            }
+        } catch (err) {
+            params.valid = false;
+            params.reason += `Invalid escrow amount: ${err.message}; `;
+            return params;
+        }
+        params.amount_sats = amountSats.toString(10);
+        params.amount = InferenceEscrow.fromExactSats(amountSats);
+
+        const propertyData = await PropertyList.getPropertyData(params.property_id);
+        if (!propertyData) {
+            params.valid = false;
+            params.reason += `property_id ${params.property_id} not found in Property List; `;
+            return params;
+        }
+        if (Validity.isRestrictedProceduralToken(propertyData)) {
+            params.valid = false;
+            params.reason += `Property ${params.property_id} is restricted procedural and cannot fund escrow; `;
+            return params;
+        }
+
+        const senderTally = await TallyMap.getTally(sender, params.property_id);
+        let availableSats = 0n;
+        try {
+            if (senderTally && Number(senderTally.available || 0) > 0) {
+                availableSats = InferenceEscrow.toExactSats(senderTally.available);
+            }
+        } catch {
+            availableSats = 0n;
+        }
+        if (availableSats < amountSats) {
+            params.valid = false;
+            params.reason += 'Insufficient available balance for INF_ESCROW_CREATE; ';
+            return params;
+        }
+
+        const escrowId = InferenceEscrow.computeEscrowId({
+            txid: txid || params.txid,
+            sender,
+            property_id: params.property_id,
+            amount_sats: amountSats,
+            slot_id: params.slot_id,
+            policy_mode: params.policy_mode,
+            escrow_policy_hash: params.escrow_policy_hash
+        });
+        const existing = await InferenceEscrow.getEscrow(escrowId);
+        if (existing) {
+            params.valid = false;
+            params.reason += `Escrow ${escrowId} already exists; `;
+            return params;
+        }
+
+        params.escrow_id = escrowId;
+        return params;
+    },
+
+    // 37 (0x25): INF_SETTLE — Slot 0x01 FlashProve inference-proof settlement
+    validateInfSettle: async (sender, params, txid) => {
+        const InferenceEscrow = require('./inferenceEscrow.js');
+        params.reason = '';
+        params.valid = false;
+
+        if (params.malformed) {
+            params.reason = params.reason || 'Malformed INF_SETTLE payload';
+            return params;
+        }
+
+        const escrow = await InferenceEscrow.getEscrow(params.escrow_id);
+        const res = await InferenceEscrow.validateInferenceSettlement({
+            escrow,
+            nonce: params.nonce,
+            nonce_str: params.nonce_str,
+            bundle_hash: params.bundle_hash,
+            sidecarDir: params.sidecarDir || InferenceEscrow.getDefaultSidecarDir(),
+            cpVerifyBin: params.cpVerifyBin || InferenceEscrow.getDefaultCpVerifyBin(),
+            timeoutMs: params.timeoutMs,
+            verifierFn: params.verifierFn
+        });
+
+        if (!res.valid) {
+            params.valid = false;
+            params.reason = res.reason || 'INF_SETTLE validation failed';
+            return params;
+        }
+
+        params.valid = true;
+        params.reason = '';
+        params.settlement = res;
+        params.escrow = escrow;
+        params.txid = txid || params.txid;
+        return params;
     }
 };
 
@@ -3669,6 +3809,11 @@ const networks = {
     P2PKH: 0x00,
     P2SH: 0x05,
     bech32: "bc",
+  },
+  regtest: {
+    P2PKH: 0x6F,
+    P2SH: 0xC4,
+    bech32: "bcrt",
   },
   litecoin: {
     P2PKH: 0x30,

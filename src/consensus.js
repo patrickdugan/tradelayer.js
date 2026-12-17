@@ -166,8 +166,13 @@ class ConsensusDatabase {
         return data; // Return all entries
     }
 
-    // Function to generate stateConsensusHash based on various DBs
-    // Function to generate stateConsensusHash based on various DBs
+    // Retrieve all Slot 0x01 inference escrows in deterministic canonical order
+    static async getAllInferenceEscrows() {
+        const InferenceEscrow = require('./inferenceEscrow.js');
+        return InferenceEscrow.getAllEscrowsSorted();
+    }
+
+    // Function to generate stateConsensusHash based on various DBs (including Slot 0x01 inference escrows)
     static async stateConsensusHash(snapshot) {
         try {
             // Retrieve latest instance from tally.db and activations.db
@@ -189,6 +194,7 @@ class ConsensusDatabase {
             const vaults = await this.getAllInstances('vaults');
             const volumeIndex = await this.getAllInstances('volumeIndex');
             const withdrawQueue = await this.getAllInstances('withdrawQueue');
+            const inferenceEscrows = await this.getAllInferenceEscrows();
 
             // Combine all the retrieved data into a single structure
             const combinedState = {
@@ -207,7 +213,8 @@ class ConsensusDatabase {
                 syntheticTokens,
                 vaults,
                 volumeIndex,
-                withdrawQueue
+                withdrawQueue,
+                inferenceEscrows
             };
 
             // Convert combined data to string
@@ -225,6 +232,49 @@ class ConsensusDatabase {
         } catch (err) {
             console.error('Error generating stateConsensus hash:', err);
         }
+    }
+
+    /**
+     * Compute TradeLayer's deterministic consensus state hash (`main_hash`) over
+     * canonicalized state including TallyMap balances and Slot 0x01 inference escrows.
+     */
+    static async computeMainHash(snapshot = false) {
+        return this.stateConsensusHash(snapshot);
+    }
+
+    /**
+     * Recompute and persist `main_hash` in the consensus DB.
+     */
+    static async updateMainHash(blockHeight = null) {
+        const main_hash = await this.computeMainHash(false);
+        if (!main_hash) {
+            throw new Error('Failed to compute consensus main_hash');
+        }
+        const base = await db.getDatabase('consensus');
+        await base.updateAsync(
+            { _id: 'main_hash' },
+            {
+                $set: {
+                    main_hash,
+                    consensusHash: main_hash,
+                    blockHeight: blockHeight !== null && blockHeight !== undefined ? Number(blockHeight) : null
+                }
+            },
+            { upsert: true }
+        );
+        return main_hash;
+    }
+
+    /**
+     * Read the latest persisted `main_hash` from the consensus DB (or compute if absent).
+     */
+    static async getMainHash() {
+        const base = await db.getDatabase('consensus');
+        const doc = await base.findOneAsync({ _id: 'main_hash' });
+        if (doc && doc.main_hash) {
+            return doc.main_hash;
+        }
+        return this.computeMainHash(false);
     }
 
 // Function to hash files in the specified folder

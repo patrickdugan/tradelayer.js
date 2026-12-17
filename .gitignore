@@ -15,3 +15,5 @@ oldTests/dbDiag.js
 nedb-data/txIndex.db
 /nedb-data
 *.db
+deps/FlashProve/
+sidecar-bundles/

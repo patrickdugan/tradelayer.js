@@ -419,9 +419,10 @@ class Main {
 
                     var payload = valueData.payload;
                     const marker = valueData.marker;
-                    type = parseInt(payload.slice(0, 1).toString(36), 36);
+                    const parsedHead = Types.parsePayloadTypeAndBody(payload);
+                    type = parsedHead.type;
                     console.log('type is '+type + ' height is '+blockHeight)
-                    payload = payload.slice(1, payload.length).toString(36);
+                    payload = parsedHead.body;
                     const senderAddress = valueData.sender.senderAddress;
                     const referenceAddress = valueData.reference;
                     const senderUTXO = valueData.sender.amount;
@@ -506,8 +507,9 @@ class Main {
                   let payload = txData.payload;
                   const marker = 'tl';
 
-                  type = parseInt(payload.slice(0, 1).toString(36), 36);
-                  payload = payload.slice(1, payload.length).toString(36);
+                  const parsedHead = Types.parsePayloadTypeAndBody(payload);
+                  type = parsedHead.type;
+                  payload = parsedHead.body;
 
                   const senderAddress    = txData.sender.senderAddress;
                   const referenceAddress = txData.reference;
