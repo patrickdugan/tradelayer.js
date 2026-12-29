@@ -1,5 +1,6 @@
 const axios = require('axios');
-const serverUrl = 'http://localhost:3000'; // Adjust the server URL as needed
+const { encodePathSegment } = require('./httpSecurity.js');
+const serverUrl = process.env.TL_EXPRESS_URL || 'http://127.0.0.1:3000'; // Adjust the server URL as needed
 
 const expressInterface = {
     async initMain(test) {
@@ -84,7 +85,7 @@ const expressInterface = {
 
     async getContractPositionForAddressAndContractId(address, contractId) {
         try {
-            const response = await axios.get(`${serverUrl}/contractPosition/${address}/${contractId}`);
+            const response = await axios.get(`${serverUrl}/contractPosition/${encodePathSegment(address)}/${encodePathSegment(contractId)}`);
             return response.data;
         } catch (error) {
             console.error('Error in getContractPositionForAddressAndContractId:', error.response ? error.response.data : error.message);
@@ -94,7 +95,7 @@ const expressInterface = {
 
     async getTradeHistory(propertyId1, propertyId2) {
         try {
-            const response = await axios.get(`${serverUrl}/tradeHistory/${propertyId1}/${propertyId2}`);
+            const response = await axios.get(`${serverUrl}/tradeHistory/${encodePathSegment(propertyId1)}/${encodePathSegment(propertyId2)}`);
             return response.data;
         } catch (error) {
             console.error('Error in getTradeHistory:', error.response ? error.response.data : error.message);
@@ -104,7 +105,7 @@ const expressInterface = {
 
     async getContractTradeHistory(contractId) {
         try {
-            const response = await axios.get(`${serverUrl}/contractTradeHistory/${contractId}`);
+            const response = await axios.get(`${serverUrl}/contractTradeHistory/${encodePathSegment(contractId)}`);
             return response.data;
         } catch (error) {
             console.error('Error in getContractTradeHistory:', error.response ? error.response.data : error.message);
@@ -114,7 +115,7 @@ const expressInterface = {
 
     async getFundingHistory(contractId) {
         try {
-            const response = await axios.get(`${serverUrl}/fundingHistory/${contractId}`);
+            const response = await axios.get(`${serverUrl}/fundingHistory/${encodePathSegment(contractId)}`);
             return response.data;
         } catch (error) {
             console.error('Error in getFundingHistory:', error.response ? error.response.data : error.message);
@@ -124,7 +125,7 @@ const expressInterface = {
 
     async getOracleHistory(oracleId) {
         try {
-            const response = await axios.get(`${serverUrl}/oracleHistory/${oracleId}`);
+            const response = await axios.get(`${serverUrl}/oracleHistory/${encodePathSegment(oracleId)}`);
             return response.data;
         } catch (error) {
             console.error('Error in getOracleHistory:', error.response ? error.response.data : error.message);
@@ -134,7 +135,7 @@ const expressInterface = {
 
     async getClearingHistory(contractId) {
         try {
-            const response = await axios.get(`${serverUrl}/clearingHistory/${contractId}`);
+            const response = await axios.get(`${serverUrl}/clearingHistory/${encodePathSegment(contractId)}`);
             return response.data;
         } catch (error) {
             console.error('Error in getClearingHistory:', error.response ? error.response.data : error.message);
@@ -154,20 +155,10 @@ const expressInterface = {
 
     async getAddressesWithProperty(propertyId) {
         try {
-            const response = await axios.get(`${serverUrl}/addressesWithProperty/${propertyId}`);
+            const response = await axios.get(`${serverUrl}/addressesWithProperty/${encodePathSegment(propertyId)}`);
             return response.data;
         } catch (error) {
             console.error('Error in getAddressesWithProperty:', error.response ? error.response.data : error.message);
-            throw error;
-        }
-    },
-
-    async getContractPositionForAddressAndContractId(address, contractId) {
-        try {
-            const response = await axios.get(`${serverUrl}/contractPosition/${address}/${contractId}`);
-            return response.data;
-        } catch (error) {
-            console.error('Error in getContractPositionForAddressAndContractId:', error.response ? error.response.data : error.message);
             throw error;
         }
     }

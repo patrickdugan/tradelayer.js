@@ -61,10 +61,11 @@ const Decode = {
     let isColoredOutput = false;
 
     // Helper function to decode amounts correctly
-    decodeAmount = (encoded) => {
-            const isDecimal = encoded.endsWith('~'); // Check for decimal flag `~`
-            const numStr = isDecimal ? encoded.slice(0, -1) : encoded;
-            const value = new BigNumber(parseInt(numStr, 36));
+    const decodeAmount = (encoded) => {
+            const safeEncoded = String(encoded || '0');
+            const isDecimal = safeEncoded.endsWith('~'); // Check for decimal flag `~`
+            const numStr = isDecimal ? safeEncoded.slice(0, -1) : safeEncoded;
+            const value = new BigNumber(numStr || '0', 36);
             if(isDecimal){console.log('decimal value encountered' +value)}
             return isDecimal ? value.div(1e8).toNumber() : value.toNumber();
         };
@@ -142,7 +143,7 @@ const Decode = {
         // Handle channelAddress or reference
         let channelAddress = '';
         let ref = false;
-        if (parts[2].startsWith('ref:')) {
+        if (parts[2] && parts[2].startsWith('ref:')) {
             ref = parts[2].split(':')[1];
         } else {
             channelAddress = parts[2] || '';
@@ -255,7 +256,7 @@ const Decode = {
             revoke: parts[0] === '1',
             id: parseInt(parts[1] || '0', 36),
             targetAddress: parts[2] || '',
-            metaData: parts[3].toUpperCase() || ''
+            metaData: (parts[3] || '').toUpperCase()
         };
     },
 
@@ -466,7 +467,7 @@ const Decode = {
         // Handle destinationAddr or reference
         let toChannelAddress = '';
         let ref = false;
-        if (parts[3].startsWith('ref:')) {
+        if (parts[3] && parts[3].startsWith('ref:')) {
             ref = parts[3].split(':')[1];
         } else {
             toChannelAddress = parts[3] || '';

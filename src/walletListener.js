@@ -20,14 +20,25 @@ const TradeHistory = require('./tradeHistoryManager.js')
 const VolumeIndex = require('./volumeIndex.js')
 const db = require('./db.js')
 const IssuanceIntent = require('./issuanceIntent.js')
+const {
+    securityHeadersMiddleware,
+    noSqlInjectionGuardMiddleware,
+    optionalAuthMiddleware,
+    resolveListenerHost
+} = require('./httpSecurity.js')
 
 let isInitialized = false; // A flag to track the initialization status
 let isInitializing = false;
 let initPromise = null;
 const app = express();
-const port = 3000; // Choose a port that suits your setup
+const port = Number(process.env.TL_LISTENER_PORT || 3000); // Choose a port that suits your setup
+const host = resolveListenerHost();
 
-app.use(express.json()); // Middleware to parse JSON bodies
+app.disable('x-powered-by');
+app.use(securityHeadersMiddleware);
+app.use(express.json({ limit: '1mb' })); // Middleware to parse JSON bodies with size bound
+app.use(noSqlInjectionGuardMiddleware);
+app.use(optionalAuthMiddleware('TL_RPC_API_TOKEN'));
 
 // Function to check if the ClientWrapper is ready (with retries)
 async function waitForClientWrapper(maxRetries = 10, interval = 500) {
@@ -52,8 +63,6 @@ let lastInitCall = Date.now();
 
 // Initialize Main once ClientWrapper is ready
 app.post('/tl_initmain', async (req, res) => {
-const tradeHistory = await TradeHistory.getTokenTradeHistoryForAddress(0, 1,'tltc1q89kkgaslk0lt8l90jkl3cgwg7dkkszn73u4d2t');
-    console.log('trade history '+JSON.stringify(tradeHistory))
     try {
 
         if(req.wallet){
@@ -444,8 +453,9 @@ app.post('/tl_listFeeCache', async(req,res)=>{
 
 app.post('/tl_propertyFeeCache', async(req,res)=>{
     try{
-        console.log('Pulling fees for all properties');
-        const feeCache = await PropertyManager.loadFeeCacheForProperty(req.id);
+        console.log('Pulling fees for property');
+        const propertyId = req.body?.id ?? req.body?.propertyId;
+        const feeCache = await PropertyManager.loadFeeCacheForProperty(propertyId);
         res.json(feeCache);
     } catch (error) {
         console.error('Error fetching fee cache', error);
@@ -894,9 +904,6 @@ app.get('/tl_oracleHistory', async (req, res) => {
 
 // ... Other endpoints ...
 
-app.listen(port, () => {
-    // const params = ['a1','c3'];
-    // const body = { params };
-    // console.log(`body:${JSON.stringify(body)}`)
-    console.log(`Express server running on port ${port}`);
+app.listen(port, host, () => {
+    console.log(`Express server running on ${host}:${port}`);
 });

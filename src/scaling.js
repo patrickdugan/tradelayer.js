@@ -107,7 +107,7 @@ const ScalingL2 = {
 
             case SettleType.CLOSE_POSITION:
                 // Tx 3: Needs mark price and txidNeutralized2 (the keep-alive)
-                if (!params.markPrice || params.markPrice <= 0) {
+                if (!Number.isFinite(Number(params.markPrice)) || Number(params.markPrice) <= 0) {
                     params.valid = false;
                     params.reason += 'Invalid mark price for close; ';
                 }
@@ -128,9 +128,9 @@ const ScalingL2 = {
 
             case SettleType.NET_SETTLE:
                 // Tx 4: PnL direction and amount required
-                if (params.netAmount === undefined || params.netAmount === null) {
+                if (params.netAmount === undefined || params.netAmount === null || !Number.isFinite(Number(params.netAmount))) {
                     params.valid = false;
-                    params.reason += 'Missing netAmount for NET_SETTLE; ';
+                    params.reason += 'Invalid or missing netAmount for NET_SETTLE; ';
                 }
                 // columnAIsSeller tells us PnL direction
                 if (params.columnAIsSeller === undefined) {
@@ -205,15 +205,24 @@ const ScalingL2 = {
         }
 
         // Net amount and direction
-        if (params.netAmount === undefined) {
+        if (params.netAmount === undefined || params.netAmount === null || !Number.isFinite(Number(params.netAmount))) {
             params.valid = false;
-            params.reason += 'Missing netAmount; ';
+            params.reason += 'Invalid or missing netAmount; ';
             return params;
         }
 
         if (params.aPaysBDirection === undefined) {
             params.valid = false;
             params.reason += 'Missing payment direction (aPaysBDirection); ';
+            return params;
+        }
+
+        // Validate payer has sufficient channel balance
+        const colKey = params.propertyId.toString();
+        const payerBalance = Number(params.aPaysBDirection ? (channel.A?.[colKey] || 0) : (channel.B?.[colKey] || 0));
+        if (!Number.isFinite(payerBalance) || Math.abs(Number(params.netAmount)) > payerBalance) {
+            params.valid = false;
+            params.reason += `Net amount ${params.netAmount} exceeds payer balance ${payerBalance}; `;
             return params;
         }
 
@@ -332,16 +341,31 @@ const ScalingL2 = {
         const receiverAddr = aPaysBDirection ? commitAddressB : commitAddressA;
 
         // Update channel balances (this is the on-chain settlement)
+        const netAmtNum = Number(netAmount);
+        if (!Number.isFinite(netAmtNum)) {
+            throw new Error(`Invalid non-finite netAmount in King Settlement: ${netAmount}`);
+        }
+        const absAmt = new BigNumber(Math.abs(netAmtNum));
         const colKey = propertyId.toString();
-        
+        channel.A = channel.A || {};
+        channel.B = channel.B || {};
+        const balA = new BigNumber(channel.A[colKey] || 0);
+        const balB = new BigNumber(channel.B[colKey] || 0);
+
         if (aPaysBDirection) {
             // A pays B
-            channel.A[colKey] = (channel.A[colKey] || 0) - Math.abs(netAmount);
-            channel.B[colKey] = (channel.B[colKey] || 0) + Math.abs(netAmount);
+            if (balA.isLessThan(absAmt)) {
+                throw new Error(`Insufficient channel A balance for King Settlement: ${balA.toString()} < ${absAmt.toString()}`);
+            }
+            channel.A[colKey] = balA.minus(absAmt).decimalPlaces(8).toNumber();
+            channel.B[colKey] = balB.plus(absAmt).decimalPlaces(8).toNumber();
         } else {
             // B pays A
-            channel.B[colKey] = (channel.B[colKey] || 0) - Math.abs(netAmount);
-            channel.A[colKey] = (channel.A[colKey] || 0) + Math.abs(netAmount);
+            if (balB.isLessThan(absAmt)) {
+                throw new Error(`Insufficient channel B balance for King Settlement: ${balB.toString()} < ${absAmt.toString()}`);
+            }
+            channel.B[colKey] = balB.minus(absAmt).decimalPlaces(8).toNumber();
+            channel.A[colKey] = balA.plus(absAmt).decimalPlaces(8).toNumber();
         }
 
         await Channels.updateChannel(channelAddress, channel);

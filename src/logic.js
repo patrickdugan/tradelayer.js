@@ -1934,6 +1934,9 @@ const Logic = {
 
         if (mode === 'pnl_sweep' || mode === 'pnlsweep' || mode === 'sweep') {
             requireProperty();
+            if (!Number.isFinite(amount) || amount <= 0) {
+                throw new Error('Invalid pnl_sweep amount in relayBlob');
+            }
             await BitvmRisk.onSweep({ propertyId, amount, block });
             const check = await TallyMap.hasSufficientBalance(fromAddress, propertyId, amount);
             if (!check?.hasSufficient) {
@@ -1946,6 +1949,9 @@ const Logic = {
 
         if (mode === 'bitvm_cache' || mode === 'bitvmcache' || mode === 'cache') {
             requireProperty();
+            if (!Number.isFinite(amount) || amount <= 0) {
+                throw new Error('Invalid bitvm_cache amount in relayBlob');
+            }
             const requireBundle = String(process.env.TL_BITVM_REQUIRE_BUNDLE || '').trim() === '1';
             if (requireBundle) {
                 const bundleHash = settlement.bundleHash || params.bundleHash || '';

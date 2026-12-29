@@ -22,14 +22,14 @@ function canonicalRelayMessage(bundle) {
 function toPubkeyBuffer(hex) {
   if (!hex || typeof hex !== 'string') return null;
   const clean = hex.trim();
-  if (![66, 130].includes(clean.length)) return null;
+  if (![66, 130].includes(clean.length) || !/^[0-9a-fA-F]+$/.test(clean)) return null;
   return Buffer.from(clean, 'hex');
 }
 
 function toSigBuffer(hex) {
   if (!hex || typeof hex !== 'string') return null;
   const clean = hex.trim();
-  if (clean.length !== 128) return null;
+  if (clean.length !== 128 || !/^[0-9a-fA-F]+$/.test(clean)) return null;
   return Buffer.from(clean, 'hex');
 }
 
@@ -73,15 +73,25 @@ const DlcOracleBridge = {
       return { valid: false, reason: 'Invalid oracle pubkey/signature encoding' };
     }
 
+    if (bundle.balancePayloadB64 && !bundle.payloadHash) {
+      return { valid: false, reason: 'balancePayloadB64 requires a signed payloadHash' };
+    }
+
     const message = canonicalRelayMessage(bundle);
     const msgHash = sha256(Buffer.from(message, 'utf8'));
-    let verified = secp.verify(msgHash, pubkey, sig);
-    if (!verified) {
-      // Backward compatibility: legacy bundles did not include payloadHash in canonical signature body.
-      const legacy = { ...bundle };
-      delete legacy.payloadHash;
-      const legacyHash = sha256(Buffer.from(canonicalRelayMessage(legacy), 'utf8'));
-      verified = secp.verify(legacyHash, pubkey, sig);
+    let verified = false;
+    try {
+      verified = secp.verify(msgHash, pubkey, sig);
+      if (!verified && !bundle.payloadHash && !bundle.balancePayloadB64) {
+        // Backward compatibility ONLY for legacy bundles that carry neither payloadHash nor balancePayloadB64.
+        // Never strip a present payloadHash, which would allow attaching forged payloads to legacy signatures.
+        const legacy = { ...bundle };
+        delete legacy.payloadHash;
+        const legacyHash = sha256(Buffer.from(canonicalRelayMessage(legacy), 'utf8'));
+        verified = secp.verify(legacyHash, pubkey, sig);
+      }
+    } catch {
+      verified = false;
     }
     if (!verified) {
       return { valid: false, reason: 'Invalid oracle relay signature' };
