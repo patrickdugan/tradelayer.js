@@ -77,8 +77,8 @@ class BitvmCacheRegistry {
     const base = await this._base();
     const key = `bitvm-cache-${cacheId}`;
     const existing = await base.findOneAsync({ _id: key });
-    if (existing && existing.status !== CACHE_STATUS.RELEASED) {
-      throw new Error(`BitVM cache already pending/challenged: ${cacheId}`);
+    if (existing) {
+      throw new Error(`BitVM cache already exists (${existing.status}): ${cacheId}`);
     }
 
     const createdBlock = Number(context.block || 0);
@@ -130,6 +130,9 @@ class BitvmCacheRegistry {
     if (!doc) throw new Error(`Unknown BitVM cacheId: ${cacheId}`);
     if (doc.status === CACHE_STATUS.RELEASED) {
       throw new Error(`BitVM cache already released: ${cacheId}`);
+    }
+    if (doc.status === CACHE_STATUS.RESOLVED_UPHELD) {
+      throw new Error(`BitVM cache already resolved upheld: ${cacheId}`);
     }
 
     const challenged = Array.isArray(doc.challenged) ? doc.challenged.slice() : [];
@@ -190,16 +193,16 @@ class BitvmCacheRegistry {
       );
     }
 
-    const payoutTo = detail.toAddress || doc.toAddress;
-    const payoutAmount = Number(detail.amount || doc.amount || 0);
-    const payoutPropertyId = Number(detail.propertyId || doc.propertyId || 0);
+    const payoutTo = detail.toAddress !== undefined ? detail.toAddress : doc.toAddress;
+    const payoutAmount = detail.amount !== undefined ? Number(detail.amount) : Number(doc.amount || 0);
+    const payoutPropertyId = detail.propertyId !== undefined ? Number(detail.propertyId) : Number(doc.propertyId || 0);
     if (payoutTo !== doc.toAddress) {
       throw new Error(`BitVM payout recipient mismatch for ${cacheId}`);
     }
-    if (payoutAmount !== Number(doc.amount)) {
+    if (!Number.isFinite(payoutAmount) || payoutAmount <= 0 || payoutAmount !== Number(doc.amount)) {
       throw new Error(`BitVM payout amount mismatch for ${cacheId}`);
     }
-    if (payoutPropertyId !== Number(doc.propertyId)) {
+    if (!Number.isFinite(payoutPropertyId) || payoutPropertyId !== Number(doc.propertyId)) {
       throw new Error(`BitVM payout property mismatch for ${cacheId}`);
     }
 
@@ -218,6 +221,9 @@ class BitvmCacheRegistry {
     if (!doc) throw new Error(`Unknown BitVM cacheId: ${cacheId}`);
     if (doc.status === CACHE_STATUS.RELEASED) {
       throw new Error(`BitVM cache already released: ${cacheId}`);
+    }
+    if (doc.status === CACHE_STATUS.RESOLVED_UPHELD) {
+      throw new Error(`BitVM cache already resolved upheld: ${cacheId}`);
     }
 
     const verdict = String(detail.verdict || '').toLowerCase();

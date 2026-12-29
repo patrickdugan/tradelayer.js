@@ -21,6 +21,13 @@ const { PayoutMerkleTree } = require('./merkle');
  * @returns {{ ok: boolean, reason?: string }}
  */
 function verifySweep(commitment, sweep) {
+  if (!commitment || !sweep || !Array.isArray(sweep.payoutOutputs) || !sweep.residualOutput) {
+    return {
+      ok: false,
+      reason: 'Malformed commitment or sweep object'
+    };
+  }
+
   // Rule 1: Epoch binding
   if (sweep.epochIdCommitted !== commitment.epochId) {
     return {
@@ -29,9 +36,39 @@ function verifySweep(commitment, sweep) {
     };
   }
 
-  // Rule 2: Membership - verify each payout's Merkle proof
+  // Rule 2: Membership & uniqueness - verify each payout's Merkle proof and prevent duplicate claims
+  const seenLeafIndices = new Set();
   for (let i = 0; i < sweep.payoutOutputs.length; i++) {
     const output = sweep.payoutOutputs[i];
+
+    if (!output || typeof output.amountSats !== 'bigint' || output.amountSats < 0n) {
+      return {
+        ok: false,
+        reason: `Payout ${i}: invalid amountSats`
+      };
+    }
+
+    // Verify Merkle proof structure and reject duplicate leaf index double-spends
+    if (!output.merkleProof || !Array.isArray(output.merkleProof.siblings)) {
+      return {
+        ok: false,
+        reason: `Payout ${i}: missing Merkle proof`
+      };
+    }
+    const leafIdx = output.merkleProof.index;
+    if (!Number.isInteger(leafIdx) || leafIdx < 0) {
+      return {
+        ok: false,
+        reason: `Payout ${i}: invalid Merkle proof`
+      };
+    }
+    if (seenLeafIndices.has(leafIdx)) {
+      return {
+        ok: false,
+        reason: `Payout ${i}: duplicate leaf index ${leafIdx}`
+      };
+    }
+    seenLeafIndices.add(leafIdx);
 
     // Reconstruct the leaf for this payout
     const leaf = new PayoutLeaf({
@@ -41,14 +78,6 @@ function verifySweep(commitment, sweep) {
     });
 
     const leafHash = leaf.hash();
-
-    // Verify Merkle proof
-    if (!output.merkleProof || !output.merkleProof.siblings) {
-      return {
-        ok: false,
-        reason: `Payout ${i}: missing Merkle proof`
-      };
-    }
 
     const valid = PayoutMerkleTree.verifyProof(
       leafHash,
@@ -67,7 +96,7 @@ function verifySweep(commitment, sweep) {
   // Rule 3: Cap - sum of payouts must not exceed cap
   const totalPayout = sweep.totalPayoutSats();
 
-  if (totalPayout > commitment.capSats) {
+  if (totalPayout < 0n || totalPayout > commitment.capSats) {
     return {
       ok: false,
       reason: `Cap exceeded: payouts sum to ${totalPayout} sats, cap is ${commitment.capSats} sats`
@@ -75,6 +104,12 @@ function verifySweep(commitment, sweep) {
   }
 
   // Rule 4: Residual handling
+  if (typeof sweep.residualOutput.amountSats !== 'bigint' || sweep.residualOutput.amountSats < 0n) {
+    return {
+      ok: false,
+      reason: `Residual amount invalid: ${sweep.residualOutput.amountSats}`
+    };
+  }
   const expectedResidual = commitment.capSats - totalPayout;
 
   if (sweep.residualOutput.amountSats !== expectedResidual) {

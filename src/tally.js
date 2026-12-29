@@ -117,14 +117,15 @@ class TallyMap {
     static async updateBalance(address, propertyId, availableChange, reservedChange, marginChange, vestingChange, type, block,txid) {
             console.log('inside updateBalance for '+address, propertyId, availableChange, reservedChange, marginChange, vestingChange, type, block)
             
-            if(availableChange==null||reservedChange==null||marginChange==null||vestingChange==null||isNaN(availableChange)||isNaN(reservedChange)||isNaN(marginChange)||isNaN(vestingChange)){
-                throw new Error('Somehow null passed into updateBalance... avail. '+availableChange + ' reserved '+ reservedChange + ' margin' + marginChange + ' vesting '+vestingChange )
+            const isFiniteDelta = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
+            if(!isFiniteDelta(availableChange)||!isFiniteDelta(reservedChange)||!isFiniteDelta(marginChange)||!isFiniteDelta(vestingChange)){
+                throw new Error('Invalid non-finite balance delta passed into updateBalance... avail. '+availableChange + ' reserved '+ reservedChange + ' margin ' + marginChange + ' vesting '+vestingChange )
             }
 
-            if (typeof propertyId === 'string' && propertyId.startsWith('s-')) {
+            if (typeof propertyId === 'string' && /^s-\d+-\d+$/.test(propertyId)) {
                     // Handle synthetic token
-            } else if (!Number.isInteger(propertyId)) {
-                    return Error(`Invalid propertyId: ${propertyId}`);
+            } else if (!Number.isInteger(propertyId) || propertyId < 0) {
+                    throw new Error(`Invalid propertyId: ${propertyId}`);
             }
 
 
@@ -224,6 +225,14 @@ class TallyMap {
         }
 
         static async updateChannelBalance(address, propertyId, channelChange, type,block) {
+            if (channelChange === null || channelChange === undefined || !Number.isFinite(Number(channelChange))) {
+                throw new Error(`Invalid non-finite channelChange passed into updateChannelBalance: ${channelChange}`);
+            }
+            if (typeof propertyId === 'string' && /^s-\d+-\d+$/.test(propertyId)) {
+                // Handle synthetic token
+            } else if (!Number.isInteger(propertyId) || propertyId < 0) {
+                throw new Error(`Invalid propertyId: ${propertyId}`);
+            }
             await TallyMap.loadFromDB();
             
             // Initialize the address if it doesn't exist
@@ -420,18 +429,22 @@ class TallyMap {
      */
     static async hasSufficientBalance(senderAddress, propertyId, requiredAmount) {
         try {
+            const reqNum = Number(requiredAmount);
+            if (!Number.isFinite(reqNum) || reqNum < 0) {
+                return { hasSufficient: false, reason: 'Invalid required amount' };
+            }
             const senderTally = await this.getTally(senderAddress, propertyId);
             console.log('Checking senderTally in has hasSufficientBalance', senderAddress, propertyId, requiredAmount, JSON.stringify(senderTally));
 
             if(!senderTally || senderTally.available === undefined||senderTally==0){
-                return { hasSufficient: false, reason: 'undefined', shortfall: requiredAmount };
+                return { hasSufficient: false, reason: 'undefined', shortfall: reqNum };
             }
 
             //console.log('Available tokens:', senderTally.available, 'Required amount:', requiredAmount);
-            if(senderTally.available < requiredAmount){
+            if(senderTally.available < reqNum){
                 const availBN = new BigNumber(senderTally.available)
-                const shortfall = new BigNumber(requiredAmount).minus(availBN).decimalPlaces(8).toNumber()
-                console.log('shortfall calc '+requiredAmount+' '+senderTally.available+' '+shortfall)
+                const shortfall = new BigNumber(reqNum).minus(availBN).decimalPlaces(8).toNumber()
+                console.log('shortfall calc '+reqNum+' '+senderTally.available+' '+shortfall)
                 return { hasSufficient: false, reason: 'Insufficient available balance', shortfall:shortfall, available:senderTally.available };
             }
 
@@ -444,17 +457,21 @@ class TallyMap {
 
     static async hasSufficientReserve(senderAddress, propertyId, requiredAmount) {
         try {
+            const reqNum = Number(requiredAmount);
+            if (!Number.isFinite(reqNum) || reqNum < 0) {
+                return { hasSufficient: false, reason: 'Invalid required amount' };
+            }
             const senderTally = await this.getTally(senderAddress, propertyId);
             console.log('Checking senderTally in has hasSufficientReserve', senderAddress, propertyId, requiredAmount, JSON.stringify(senderTally));
 
             if (!senderTally || senderTally.reserved === undefined) {
-                return { hasSufficient: false, reason: 'undefined', shortfall: requiredAmount };
+                return { hasSufficient: false, reason: 'undefined', shortfall: reqNum };
             }
 
             console.log('Reserve tokens:', senderTally.reserved, 'Required amount:', requiredAmount);
 
-            if (senderTally.reserved < requiredAmount) {
-                let requiredBN = new BigNumber(requiredAmount)
+            if (senderTally.reserved < reqNum) {
+                let requiredBN = new BigNumber(reqNum)
                 let reservedBN = new BigNumber(senderTally.reserved)
                 let shortfall= requiredBN.minus(reservedBN).toNumber()
                 console.log('insufficient tokens ' +shortfall)
@@ -470,17 +487,21 @@ class TallyMap {
 
     static async hasSufficientMargin(senderAddress, propertyId, requiredAmount) {
         try {
+            const reqNum = Number(requiredAmount);
+            if (!Number.isFinite(reqNum) || reqNum < 0) {
+                return { hasSufficient: false, reason: 'Invalid required amount' };
+            }
             const senderTally = await this.getTally(senderAddress, propertyId);
             console.log('Checking senderTally in has hasSufficientMargin', senderAddress, propertyId, requiredAmount, JSON.stringify(senderTally));
 
             if (!senderTally || senderTally.margin === undefined) {
-                return { hasSufficient: false, reason: 'undefined', shortfall: requiredAmount };
+                return { hasSufficient: false, reason: 'undefined', shortfall: reqNum };
             }
 
             console.log('Margin tokens:', senderTally.margin, 'Required amount:', requiredAmount);
 
-            if (senderTally.margin < requiredAmount) {
-                let requiredBN = new BigNumber(requiredAmount)
+            if (senderTally.margin < reqNum) {
+                let requiredBN = new BigNumber(reqNum)
                 let marginBN = new BigNumber(senderTally.margin)
                 let shortfall= requiredBN.minus(marginBN).toNumber()
                 console.log('insufficient tokens ' +shortfall)
@@ -496,6 +517,10 @@ class TallyMap {
 
     static async hasSufficientChannel(senderAddress, propertyId, requiredAmount) {
         try {
+            const reqNum = Number(requiredAmount);
+            if (!Number.isFinite(reqNum) || reqNum < 0) {
+                return { hasSufficient: false, reason: 'Invalid required amount' };
+            }
             const senderTally = await this.getTally(senderAddress, propertyId);
             console.log('Checking senderTally in has hasSufficientChannel', senderAddress, propertyId, requiredAmount, JSON.stringify(senderTally));
 
@@ -505,8 +530,8 @@ class TallyMap {
 
             console.log('Channel tokens:', senderTally.channel, 'Required amount:', requiredAmount);
 
-            if (senderTally.channel < requiredAmount) {
-                let requiredBN = new BigNumber(requiredAmount)
+            if (senderTally.channel < reqNum) {
+                let requiredBN = new BigNumber(reqNum)
                 let channelBN = new BigNumber(senderTally.channel)
                 let shortfall= requiredBN.minus(channelBN).toNumber()
                 console.log('insufficient tokens ' +shortfall)

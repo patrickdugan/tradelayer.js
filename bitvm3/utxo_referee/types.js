@@ -99,6 +99,9 @@ class CommitmentPackage {
   }
 
   static deserialize(buf) {
+    if (!Buffer.isBuffer(buf) || buf.length < 50) {
+      throw new Error('CommitmentPackage buffer truncated');
+    }
     let offset = 0;
     const epochId = readU64LE(buf, offset);
     offset += 8;
@@ -108,6 +111,9 @@ class CommitmentPackage {
     offset += 8;
     const spkLen = buf.readUInt16LE(offset);
     offset += 2;
+    if (spkLen > 520 || offset + spkLen !== buf.length) {
+      throw new Error(`Invalid residualDest length ${spkLen} for buffer of size ${buf.length}`);
+    }
     const residualDest = buf.slice(offset, offset + spkLen);
     return new CommitmentPackage({ epochId, withdrawalRoot, capSats, residualDest });
   }
@@ -180,6 +186,9 @@ class PayoutOutput {
       ? recipientScriptPubKey
       : Buffer.from(recipientScriptPubKey, 'hex');
     this.amountSats = BigInt(amountSats);
+    if (this.amountSats < 0n) {
+      throw new Error('amountSats must be non-negative');
+    }
     this.merkleProof = merkleProof; // { siblings: Buffer[], index: number }
   }
 }
@@ -193,6 +202,9 @@ class ResidualOutput {
       ? recipientScriptPubKey
       : Buffer.from(recipientScriptPubKey, 'hex');
     this.amountSats = BigInt(amountSats);
+    if (this.amountSats < 0n) {
+      throw new Error('amountSats must be non-negative');
+    }
   }
 }
 

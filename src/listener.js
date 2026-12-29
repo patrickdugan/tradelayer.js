@@ -9,13 +9,24 @@ const ContractRegistry = require('./contractRegistry.js')
 var activationsInstance = Activations.getInstance()
 const OracleList = require('./oracle.js')
 const MarginMap = require('./marginMap.js')
+const {
+    securityHeadersMiddleware,
+    noSqlInjectionGuardMiddleware,
+    optionalAuthMiddleware,
+    resolveListenerHost
+} = require('./httpSecurity.js')
 
 
 let isInitialized = false; // A flag to track the initialization status
 const app = express();
-const port = 3000; // Choose a port that suits your setup
+const port = Number(process.env.TL_LISTENER_PORT || 3000); // Choose a port that suits your setup
+const host = resolveListenerHost();
 
-app.use(express.json()); // Middleware to parse JSON bodies
+app.disable('x-powered-by');
+app.use(securityHeadersMiddleware);
+app.use(express.json({ limit: '1mb' })); // Middleware to parse JSON bodies with size bound
+app.use(noSqlInjectionGuardMiddleware);
+app.use(optionalAuthMiddleware('TL_RPC_API_TOKEN'));
 
 app.post('/initMain', async (req, res) => {
     try {
@@ -152,29 +163,43 @@ app.post('/listOracles', async (req, res) => {
 });
 
 app.get('/contractTradeHistory/:contractId', async (req, res) => {
-    const { contractId } = req.params;
-    const contractTradeHistory = await Orderbook.getContractTradeHistoryByContractId(contractId);
-    res.json(contractTradeHistory);
+    try {
+        const { contractId } = req.params;
+        const contractTradeHistory = await Orderbook.getContractTradeHistoryByContractId(contractId);
+        res.json(contractTradeHistory);
+    } catch (error) {
+        res.status(500).send('Error: ' + error.message);
+    }
 });
 
 app.get('/tradeHistory/:propertyId1/:propertyId2', async (req, res) => {
-    const { propertyId1, propertyId2 } = req.params;
-    const tradeHistory = await Orderbook.getTradeHistoryByPropertyIdPair(propertyId1, propertyId2);
-    console.log('returning trade history '+JSON.stringify(tradeHistory))
-    res.json(tradeHistory);
+    try {
+        const { propertyId1, propertyId2 } = req.params;
+        const tradeHistory = await Orderbook.getTradeHistoryByPropertyIdPair(propertyId1, propertyId2);
+        res.json(tradeHistory);
+    } catch (error) {
+        res.status(500).send('Error: ' + error.message);
+    }
 });
 
 app.get('/fundingHistory/:contractId', async (req, res) => {
-    const { contractId } = req.params;
-    const fundingHistory = await ContractsRegistry.loadFundingEvents(contractId);
-    res.json(fundingHistory);
+    try {
+        const { contractId } = req.params;
+        const fundingHistory = await ContractRegistry.loadFundingEvents(contractId);
+        res.json(fundingHistory);
+    } catch (error) {
+        res.status(500).send('Error: ' + error.message);
+    }
 });
 
 app.get('/oracleHistory/:contractId', async (req, res) => {
-    // Assuming you have an Oracles class
-    const { contractId } = req.params;
-    const oracleHistory = await Oracles.getHistory(contractId);
-    res.json(oracleHistory);
+    try {
+        const { contractId } = req.params;
+        const oracleHistory = await OracleList.getHistory(contractId);
+        res.json(oracleHistory);
+    } catch (error) {
+        res.status(500).send('Error: ' + error.message);
+    }
 });
 
 
@@ -190,22 +215,27 @@ app.get('/contractPosition/:address/:contractId', async (req, res) => {
 });
 
 app.get('/clearingHistory/:contractId', async (req, res) => {
-    // Implement logic to retrieve clearing history
-    const { contractId } = req.params;
-    // const clearingHistory = ...
-    res.json(clearingHistory);
+    return res.status(501).json({ error: 'Clearing history endpoint not implemented' });
 });
 
 app.get('/walletPositions/:address', async (req, res) => {
-    const { address } = req.params;
-    const positions = await WalletCache.getPositions(address);
-    res.json(positions);
+    try {
+        const { address } = req.params;
+        const positions = await WalletCache.getPositions(address);
+        res.json(positions);
+    } catch (error) {
+        res.status(500).send('Error: ' + error.message);
+    }
 });
 
 app.get('/walletBalances/:address', async (req, res) => {
-    const { address } = req.params;
-    const balances = await WalletCache.getBalance(address);
-    res.json(balances);
+    try {
+        const { address } = req.params;
+        const balances = await WalletCache.getBalance(address);
+        res.json(balances);
+    } catch (error) {
+        res.status(500).send('Error: ' + error.message);
+    }
 });
 
 app.get('/walletPosition/:address/:contractId', async (req, res) => {
@@ -221,6 +251,6 @@ app.get('/walletPosition/:address/:contractId', async (req, res) => {
 
 // ... Add other endpoints ...
 
-app.listen(port, () => {
-    console.log(`Express server running on port ${port}`);
+app.listen(port, host, () => {
+    console.log(`Express server running on ${host}:${port}`);
 });

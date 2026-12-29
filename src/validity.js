@@ -3416,7 +3416,7 @@ const Validity = {
 
             case 1: // CLOSE_POSITION
                 // Tx 3: Needs mark price and txidNeutralized2
-                if (!params.markPrice || params.markPrice <= 0) {
+                if (!Number.isFinite(Number(params.markPrice)) || Number(params.markPrice) <= 0) {
                     params.valid = false;
                     params.reason += 'Invalid mark price for close; ';
                 }
@@ -3444,9 +3444,9 @@ const Validity = {
 
             case 2: // NET_SETTLE
                 // Tx 4: PnL direction and amount required
-                if (params.netAmount === undefined || params.netAmount === null) {
+                if (params.netAmount === undefined || params.netAmount === null || !Number.isFinite(Number(params.netAmount))) {
                     params.valid = false;
-                    params.reason += 'Missing netAmount for NET_SETTLE; ';
+                    params.reason += 'Invalid or missing netAmount for NET_SETTLE; ';
                 }
                 if (params.propertyId === undefined || params.propertyId === null) {
                     params.valid = false;
@@ -3457,11 +3457,11 @@ const Validity = {
                     params.reason += 'Missing columnAIsSeller direction flag; ';
                 }
                 // Verify the net amount doesn't exceed channel balances
-                if (channel && params.propertyId) {
+                if (channel && params.propertyId !== undefined && params.propertyId !== null && Number.isFinite(Number(params.netAmount))) {
                     const colKey = params.propertyId.toString();
-                    const payerBalance = params.columnAIsSeller ? 
-                        (channel.A[colKey] || 0) : (channel.B[colKey] || 0);
-                    if (Math.abs(params.netAmount) > payerBalance) {
+                    const payerBalance = Number(params.columnAIsSeller ? 
+                        (channel.A?.[colKey] || 0) : (channel.B?.[colKey] || 0));
+                    if (!Number.isFinite(payerBalance) || Math.abs(Number(params.netAmount)) > payerBalance) {
                         params.valid = false;
                         params.reason += `Net amount ${params.netAmount} exceeds payer balance ${payerBalance}; `;
                     }
@@ -3473,9 +3473,9 @@ const Validity = {
                     params.valid = false;
                     params.reason += 'Missing propertyId for KING_SETTLE; ';
                 }
-                if (params.netAmount === undefined || params.netAmount === null) {
+                if (params.netAmount === undefined || params.netAmount === null || !Number.isFinite(Number(params.netAmount))) {
                     params.valid = false;
-                    params.reason += 'Missing netAmount for KING_SETTLE; ';
+                    params.reason += 'Invalid or missing netAmount for KING_SETTLE; ';
                 }
                 if (params.aPaysBDirection === undefined && params.columnAIsSeller === undefined) {
                     params.valid = false;
@@ -3488,6 +3488,15 @@ const Validity = {
                 if (params.blockStart !== undefined && params.blockEnd !== undefined && params.blockStart > params.blockEnd) {
                     params.valid = false;
                     params.reason += 'Invalid block range for KING_SETTLE (start > end); ';
+                }
+                if (channel && params.propertyId !== undefined && params.propertyId !== null && Number.isFinite(Number(params.netAmount))) {
+                    const colKey = params.propertyId.toString();
+                    const aPaysB = params.aPaysBDirection !== undefined ? Boolean(params.aPaysBDirection) : Boolean(params.columnAIsSeller);
+                    const payerBalance = Number(aPaysB ? (channel.A?.[colKey] || 0) : (channel.B?.[colKey] || 0));
+                    if (!Number.isFinite(payerBalance) || Math.abs(Number(params.netAmount)) > payerBalance) {
+                        params.valid = false;
+                        params.reason += `Net amount ${params.netAmount} exceeds payer balance ${payerBalance}; `;
+                    }
                 }
                 break;
 
@@ -3568,9 +3577,9 @@ const Validity = {
             }
 
             // Net amount required
-            if (params.netAmount === undefined) {
+            if (params.netAmount === undefined || params.netAmount === null || !Number.isFinite(Number(params.netAmount))) {
                 params.valid = false;
-                params.reason += 'Missing netAmount; ';
+                params.reason += 'Invalid or missing netAmount; ';
                 return params;
             }
 
@@ -3590,10 +3599,10 @@ const Validity = {
 
             // Validate payer has sufficient balance
             const colKey = params.propertyId.toString();
-            const payerBalance = params.aPaysBDirection ? 
-                (channel.A[colKey] || 0) : (channel.B[colKey] || 0);
+            const payerBalance = Number(params.aPaysBDirection ? 
+                (channel.A?.[colKey] || 0) : (channel.B?.[colKey] || 0));
             
-            if (Math.abs(params.netAmount) > payerBalance) {
+            if (!Number.isFinite(payerBalance) || Math.abs(Number(params.netAmount)) > payerBalance) {
                 params.valid = false;
                 params.reason += `Net amount ${params.netAmount} exceeds payer balance ${payerBalance}; `;
                 return params;
@@ -3748,6 +3757,7 @@ function validateBech32(address, hrp) {
 function validateAddress(address) {
   if (!address || typeof address !== "string") {
     console.log("Invalid address provided "+address);
+    return false;
   }
 
   // Select the network based on the address prefix

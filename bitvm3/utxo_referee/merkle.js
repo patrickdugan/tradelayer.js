@@ -132,17 +132,38 @@ class PayoutMerkleTree {
    * Verify a Merkle proof
    */
   static verifyProof(leafHash, proof, expectedRoot) {
+    if (!Buffer.isBuffer(leafHash) || leafHash.length !== 32) {
+      return false;
+    }
+    if (!Buffer.isBuffer(expectedRoot) || expectedRoot.length !== 32) {
+      return false;
+    }
+    if (!proof || !Array.isArray(proof.siblings) || proof.siblings.length === 0 || proof.siblings.length > 64) {
+      return false;
+    }
+    if (!Number.isInteger(proof.index) || proof.index < 0) {
+      return false;
+    }
+
     let current = leafHash;
     let idx = proof.index;
 
     for (const sibling of proof.siblings) {
-      const isRight = idx & 1;
+      if (!Buffer.isBuffer(sibling) || sibling.length !== 32) {
+        return false;
+      }
+      const isRight = (idx % 2) === 1;
       if (isRight) {
         current = hashPair(sibling, current);
       } else {
         current = hashPair(current, sibling);
       }
-      idx = idx >> 1;
+      idx = Math.floor(idx / 2);
+    }
+
+    // Reject aliased out-of-range leaf indices (index >= 2^depth)
+    if (idx !== 0) {
+      return false;
     }
 
     return current.equals(expectedRoot);
